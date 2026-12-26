@@ -1,0 +1,16 @@
+/target/
+/firmware/config.h
+/firmware/build/
+*.bin
+*.elf
+*.map
+*.exe
+*.zip
+*.log
+.env
+.env.*
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
