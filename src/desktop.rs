@@ -31,6 +31,7 @@ const CLASS: *const u16 = w!("OLEDStudioNative");
 
 pub struct App {
     pub editor: Editor,
+    session_id: Option<u64>,
     pub status: String,
     pub port: u16,
     pub online: bool,
@@ -55,6 +56,26 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> R {
 }
 
 impl App {
+    // The initial demo and frames recovered from v0.1.0 have no draft yet.
+    fn edited(&mut self) {
+        if self.session_id.is_some() {
+            self.save_view();
+            return;
+        }
+        match crate::session::save(&crate::directory(), &self.editor) {
+            Ok(id) => self.session_id = Some(id),
+            Err(err) => self.status = format!("Ошибка автосохранения: {err}"),
+        }
+    }
+
+    fn save_view(&mut self) {
+        if let Some(id) = self.session_id {
+            if let Err(err) = crate::session::save_view(&crate::directory(), id, &self.editor) {
+                self.status = format!("Ошибка автосохранения: {err}");
+            }
+        }
+    }
+
     fn hit(&self, x: i32, y: i32) -> Option<Action> {
         self.hits
             .iter()
@@ -176,6 +197,13 @@ impl App {
                 e.fps = img.fps;
                 e.reset();
                 e.refresh();
+                self.session_id = match crate::session::save(&crate::directory(), e) {
+                    Ok(id) => Some(id),
+                    Err(err) => {
+                        self.status = format!("Ошибка автосохранения: {err}");
+                        return true;
+                    }
+                };
                 self.status = if img.limited {
                     "Загружено начало файла (до 10 с или 240 кадров)".into()
                 } else {
@@ -298,7 +326,9 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     match msg {
         WM_PAINT => with_app(|app| panel::paint(hwnd, app)),
         WM_ERASEBKGND => return 1,
+        WM_ENDSESSION if w != 0 => with_app(App::save_view),
         WM_CLOSE => {
+            with_app(App::save_view);
             // Never strand a hidden window if Explorer lost the tray icon.
             if tray(hwnd, NIM_MODIFY) || tray(hwnd, NIM_ADD) {
                 ShowWindow(hwnd, SW_HIDE);
@@ -310,6 +340,7 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             }
         }
         WM_DESTROY => {
+            with_app(App::save_view);
             KillTimer(hwnd, 1);
             tray(hwnd, NIM_DELETE);
             PostQuitMessage(0);
@@ -407,6 +438,7 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                     e.offset.1 += ((y - DISPLAY.1) as f32 / 5. - 32. - e.offset.1) * k;
                     e.refresh();
                     app.status.clear();
+                    app.edited();
                 });
                 InvalidateRect(hwnd, null(), 0);
             }
@@ -436,7 +468,12 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                         });
                     }
                 } else {
-                    with_app(|app| app.click(action, x, y));
+                    with_app(|app| {
+                        app.click(action, x, y);
+                        if app.drag.is_none() && action != Action::Send {
+                            app.edited();
+                        }
+                    });
                     if with_app(|app| app.drag.is_some()) {
                         SetCapture(hwnd);
                     }
@@ -489,7 +526,13 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             }
         }
         WM_LBUTTONUP | WM_CAPTURECHANGED => {
-            if with_app(|app| app.drag.take().is_some()) {
+            if with_app(|app| {
+                let dragged = app.drag.take().is_some();
+                if dragged {
+                    app.edited();
+                }
+                dragged
+            }) {
                 ReleaseCapture();
                 playback(hwnd);
             }
@@ -520,8 +563,11 @@ pub fn run() -> Result<(), String> {
         SetProcessDPIAware();
         let module = GetModuleHandleW(null());
         let icon = LoadIconW(module, 1usize as _);
+        let (editor, session_id) =
+            crate::session::restore(&crate::directory(), &shared.read().unwrap());
         let app = App {
-            editor: Editor::new(),
+            editor,
+            session_id,
             status: "Перетащите фото, GIF или видео в окно".into(),
             port,
             online: false,

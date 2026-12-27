@@ -1,7 +1,9 @@
 use crate::{Clip, FRAME};
 use image::{GrayAlphaImage, GrayImage};
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Editor {
+    #[serde(skip)]
     pub source: Vec<GrayAlphaImage>,
     pub name: String,
     pub fit: usize,
@@ -18,6 +20,7 @@ pub struct Editor {
     pub fps: i32,
     pub index: usize,
     pub playing: bool,
+    #[serde(skip)]
     pub frames: Vec<[u8; FRAME]>,
 }
 

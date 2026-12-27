@@ -3,6 +3,7 @@ mod desktop;
 mod editor;
 mod media;
 mod panel;
+mod session;
 use std::{
     env, fs,
     path::PathBuf,
